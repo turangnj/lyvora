@@ -1,0 +1,11 @@
+import { TtlLruCache } from './cache.mjs';
+export class AudiusService {
+  constructor({ fetchImpl = fetch, upstream = 'https://api.audius.co/v1', cache = new TtlLruCache({ maxEntries: 200, ttlMs: 300_000 }) } = {}) { this.fetchImpl = fetchImpl; this.upstream = upstream; this.cache = cache; this.inflight = new Map(); }
+  async request(path) { const cached = this.cache.get(path); if (cached !== undefined) return cached; if (this.inflight.has(path)) return this.inflight.get(path); const promise = this.fetchRemote(path).finally(() => this.inflight.delete(path)); this.inflight.set(path, promise); return promise; }
+  async fetchRemote(path) { const response = await this.fetchImpl(`${this.upstream}${path}`, { headers: { Accept: 'application/json', 'User-Agent': 'LYVORA/0.2' } }); if (!response.ok) throw Object.assign(new Error('Music catalog is temporarily unavailable.'), { status: 502 }); const body = await response.json(); this.cache.set(path, body.data ?? []); return body.data ?? []; }
+  normalizeTrack(track) { return { id: track.id, title: track.title, artist: track.user?.name ?? track.user?.handle ?? 'Unknown artist', artistId: track.user?.id ?? '', duration: track.duration ?? 0, genre: track.genre ?? '', artwork: track.artwork?.['480x480'] ?? track.artwork?.['1000x1000'] ?? track.artwork?.['150x150'] ?? null, streamUrl: `${this.upstream}/tracks/${track.id}/stream`, playCount: track.play_count ?? 0 }; }
+  async trending(limit = 20) { return (await this.request(`/tracks/trending?limit=${limit}`)).map(t => this.normalizeTrack(t)); }
+  async search(query, limit = 20) { return (await this.request(`/tracks/search?query=${encodeURIComponent(query)}&limit=${limit}`)).map(t => this.normalizeTrack(t)); }
+  async playlists(limit = 12) { return (await this.request(`/playlists/trending?limit=${limit}`)).map(item => ({ id: item.id, title: item.playlist_name ?? item.album_name ?? 'Untitled collection', creator: item.user?.name ?? 'Audius', artwork: item.artwork?.['480x480'] ?? item.artwork?.['1000x1000'] ?? item.artwork?.['150x150'] ?? null, trackCount: item.track_count ?? item.playlist_contents?.track_ids?.length ?? 0, isAlbum: Boolean(item.is_album) })); }
+  async playlistTracks(id) { return (await this.request(`/playlists/${encodeURIComponent(id)}/tracks`)).map(track => this.normalizeTrack(track)); }
+}
